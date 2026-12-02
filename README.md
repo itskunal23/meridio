@@ -25,13 +25,13 @@ Every claim carries a verification level, so a measured result never gets passed
 | Layer | Tech |
 | --- | --- |
 | UI | React 19, React Router 7, TypeScript, Vite |
-| API | Node (no framework), built-in `node:sqlite` |
+| API | Node (no framework). Postgres (Neon) when `DATABASE_URL` is set, otherwise built-in `node:sqlite` |
 | Auth | Email and password (scrypt), HttpOnly session cookie |
 | Tests | Vitest |
 
 ## Quick start
 
-Requires **Node 22.5 or newer** (the API uses the built-in `node:sqlite`; developed on Node 26).
+Requires **Node 22.5 or newer** (local development uses the built-in `node:sqlite`; developed on Node 26). No database setup is needed locally.
 
 ```bash
 npm install
@@ -57,7 +57,8 @@ npm start       # serves dist/ and the API from one port (default 8787)
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8787` | API and static server port |
-| `DB_FILE` | `server/data/meridio.db` | SQLite file. Use `:memory:` for throwaway runs |
+| `DATABASE_URL` | unset | Postgres connection string (Neon). When set, it replaces SQLite |
+| `DB_FILE` | `server/data/meridio.db` | SQLite file for local use. `:memory:` for throwaway runs |
 | `NODE_ENV` | unset | Set to `production` over HTTPS so the session cookie is marked `Secure` |
 
 ## Scripts
@@ -75,11 +76,12 @@ npm start       # serves dist/ and the API from one port (default 8787)
 ## How it works
 
 ```
+api/             Vercel function entry (wraps server/app.ts)
 src/            React app
   lib/          pure logic: types, validation, workspace sanitizing, public view, text generation
   pages/        routes
   components/   shared UI
-server/         HTTP API and SQLite
+server/         API handler (app.ts), DB layer (db.ts), local server (index.ts)
 ```
 
 The whole workspace (profile, projects, accomplishments, evidence, metrics) is one validated JSON document per user. The server re-validates it with the same `sanitizeWorkspace` the UI uses, and saves with a revision check so a stale tab or device gets a conflict instead of overwriting newer work.
@@ -98,18 +100,27 @@ The whole workspace (profile, projects, accomplishments, evidence, metrics) is o
 
 The public endpoint builds its response on the server through `publicView`, so private records never leave it.
 
+## Deploying to Vercel
+
+The repo is set up for Vercel: the UI is built by Vite, `api/index.ts` serves the API as a function, and `vercel.json` routes `/api/*` to it and everything else to the SPA.
+
+1. Import the repo in Vercel.
+2. Add a Postgres database. The Neon integration from the Vercel Marketplace sets `DATABASE_URL` for you.
+3. Deploy. Tables are created on first request.
+
+Vercel rejects request bodies over 4.5 MB, so a workspace with many inline screenshots will stop saving there.
+
 ## Security notes
 
-- Passwords are hashed with scrypt. Sign-in and sign-up are rate limited per address.
+- Passwords are hashed with scrypt. Sign-in and sign-up are rate limited per address, with counters kept in the database so the limit holds across serverless instances.
 - Sessions are random tokens stored hashed, in an `HttpOnly`, `SameSite=Lax` cookie.
 - Mutations require a JSON content type and refuse a foreign `Origin`.
 - Links are limited to http and https, and uploaded images to raster types.
 
 ## Known limits
 
-- The API stores data in a local SQLite file, so it needs a host with a persistent disk. It will not work on stateless serverless platforms without swapping the database.
 - No password reset, email verification, or account deletion yet.
-- Screenshots are stored inline in the workspace JSON, capped at 25 MB per save.
+- Screenshots are stored inline in the workspace JSON, capped at 25 MB per save locally and 4.5 MB on Vercel.
 
 ## Contributing
 
